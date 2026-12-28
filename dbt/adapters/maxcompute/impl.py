@@ -1104,22 +1104,27 @@ class MaxComputeAdapter(SQLAdapter):
             dtype=np.dtype(object),
         )
         logger.debug(f"Load csv to table {database}.{schema}.{table_name}")
-        # make sure target table exist
+        # A newly created table may not be visible yet. Retry metadata reads,
+        # not write_table: an upload error can occur after the write committed.
+        client = self.get_odps_client()
         for i in range(10):
             try:
-                self.get_odps_client().write_table(
-                    table_name,
-                    pd_dataframe,
-                    project=database,
-                    schema=schema,
-                    create_table=False,
-                    create_partition=False,
-                )
+                client.get_table(table_name, project=database, schema=schema).reload()
                 break
-            except ODPSError:
+            except NoSuchObject:
+                if i == 9:
+                    raise
                 logger.info(f"Table {database}.{schema}.{table_name} does not exist, retrying...")
                 time.sleep(10)
-                continue
+
+        client.write_table(
+            table_name,
+            pd_dataframe,
+            project=database,
+            schema=schema,
+            create_table=False,
+            create_partition=False,
+        )
 
     ###
     # Methods about grants
